@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poligrow - indicadores</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent;}
+  body{font-family:Montserrat,"Avenir Next",Avenir,"Segoe UI",Arial,sans-serif;}
+  .wrap{display:flex;justify-content:center;align-items:stretch;padding:6px 8px;box-sizing:border-box;}
+  .item{flex:1;max-width:260px;text-align:center;padding:2px 14px;border-right:1px solid #d5dde8;}
+  .item:last-child{border-right:none;}
+  .num{font-size:40px;font-weight:700;line-height:1.1;color:#062055;font-variant-numeric:tabular-nums;}
+  .es{font-size:15px;font-weight:600;margin-top:4px;color:#485870;}
+  .en{font-size:14px;font-weight:500;margin-top:1px;color:#6890B8;}
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap"></div>
+<script>
+// ---------- CONFIGURACION ----------
+// Capa publica de monitoreo: las cifras se calculan en vivo cada vez que se carga la pagina.
+var URL_CAPA = 'https://services7.arcgis.com/Lfgot25exKRDgYNk/arcgis/rest/services/Monitoreo_Fauna_Flora/FeatureServer/0/query';
+
+// mas: true pone el signo "+" antes del numero.
+// respaldo: cifra que se muestra si la capa no responde (valores al 29-nov-2026).
+var INDICADORES = [
+  {id:'estaciones', es:'Estaciones de monitoreo', en:'Monitoring stations',  mas:true,  respaldo:91},
+  {id:'cuencas',    es:'Cuencas monitoreadas',    en:'Monitored watersheds', mas:false, respaldo:8},
+  {id:'individuos', es:'Individuos registrados',  en:'Recorded individuals', mas:true,  respaldo:14464},
+  {id:'especies',   es:'Especies registradas',    en:'Recorded species',     mas:true,  respaldo:607}
+];
+// -----------------------------------
+
+var wrap = document.getElementById('wrap');
+var nodes = INDICADORES.map(function (it) {
+  var d = document.createElement('div'); d.className = 'item';
+  d.innerHTML = '<div class="num"></div><div class="es"></div><div class="en"></div>';
+  d.querySelector('.num').textContent = (it.mas ? '+' : '') + '0';
+  d.querySelector('.es').textContent = it.es;
+  d.querySelector('.en').textContent = it.en;
+  wrap.appendChild(d);
+  return d.querySelector('.num');
+});
+
+// Separador de miles con punto: 14.464
+function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+
+function q(p) {
+  var body = new URLSearchParams(Object.assign({f:'json', where:'1=1', returnGeometry:'false'}, p));
+  return fetch(URL_CAPA, {method:'POST', body:body}).then(function (r) { return r.json(); })
+    .then(function (j) { if (j.error) throw j.error; return j; });
+}
+function distintos(campo) {
+  return q({outFields: campo, returnDistinctValues: 'true', returnCountOnly: 'true'})
+    .then(function (j) { return j.count; });
+}
+function suma(campo) {
+  return q({outStatistics: JSON.stringify([{statisticType:'sum', onStatisticField:campo, outStatisticFieldName:'v'}])})
+    .then(function (j) { return j.features[0].attributes.v; });
+}
+function valor(id) {
+  switch (id) {
+    case 'estaciones': return distintos('Estacion');
+    case 'cuencas':    return distintos('Canio');
+    case 'individuos': return suma('No_Individuos');
+    case 'especies':   return distintos('Especie_ok');
+  }
+}
+
+function animar(el, fin, mas) {
+  var dur = 2000, t0 = performance.now();
+  (function paso(t) {
+    var p = Math.min((t - t0) / dur, 1);
+    el.textContent = (mas ? '+' : '') + fmt(Math.round(fin * (1 - Math.pow(1 - p, 3))));
+    if (p < 1) requestAnimationFrame(paso);
+  })(t0);
+}
+
+INDICADORES.forEach(function (it, i) {
+  var listo = false;
+  // Si la capa no responde en 4 s, se usa la cifra de respaldo
+  var espera = setTimeout(function () { if (!listo) { listo = true; animar(nodes[i], it.respaldo, it.mas); } }, 4000);
+  Promise.resolve(valor(it.id)).then(function (v) {
+    if (listo || typeof v !== 'number') return;
+    listo = true; clearTimeout(espera); animar(nodes[i], v, it.mas);
+  }).catch(function () {
+    if (listo) return;
+    listo = true; clearTimeout(espera); animar(nodes[i], it.respaldo, it.mas);
+  });
+});
+</script>
+</body>
+</html>
